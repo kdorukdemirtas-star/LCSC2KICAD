@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 LCSC_RE = re.compile(r"C\d+", re.IGNORECASE)
 
 TOKEN = secrets.token_urlsafe(32)
-state = {"folder": ""}
+state = {"folder": "", "identity": None}
 import_lock = threading.Lock()
 
 
@@ -41,6 +41,9 @@ def pick_folder() -> str:
 
 def run_import(folder: str, ids: list[str], overwrite: bool) -> str:
     out = Path(folder).expanduser()
+    if out.is_symlink():
+        raise RuntimeError("Choose a folder without symbolic links.")
+    out = out.resolve(strict=True)
     if not out.is_dir():
         raise RuntimeError(f"Folder does not exist: {out}")
     lib = out / "easyeda2kicad"
@@ -250,6 +253,20 @@ document.getElementById("form").onsubmit = async (event) => {
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        nonce = getattr(self, "nonce", "")
+        self.send_header("Content-Security-Policy",
+                         f"default-src 'none'; script-src 'nonce-{nonce}'; "
+                         f"style-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        super().end_headers()
+
+
     def log_message(self, fmt: str, *args) -> None:
         print("%s - %s" % (self.address_string(), fmt % args))
 
@@ -276,7 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/", "/index.html"):
             self.send_error(404)
             return
-        body = INDEX.encode()
+        self.nonce = secrets.token_urlsafe(24)
+        body = INDEX.replace("<script>", f'<script nonce="{self.nonce}">').replace(
+            "<style>", f'<style nonce="{self.nonce}">').encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -302,19 +321,21 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 self._json(400, {"error": "Expected a JSON object"})
                 return
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             self._json(400, {"error": "Bad JSON"})
             return
 
         if path == "/api/pick":
             try:
                 chosen = pick_folder()
-            except Exception as exc:
-                self._json(500, {"error": str(exc)})
+            except Exception:
+                self._json(500, {"error": "Operation failed. Check the chosen folder and importer installation."})
                 return
             if chosen:
                 with import_lock:
-                    state["folder"] = str(Path(chosen).resolve(strict=True))
+                    destination = Path(chosen).resolve(strict=True)
+                    info = destination.stat()
+                    state.update(folder=str(destination), identity=(info.st_dev, info.st_ino))
             self._json(200, {"folder": state["folder"]})
             return
 
@@ -322,12 +343,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
 
-        message = str(data.get("message", ""))
+        if set(data) != {"message"} or not isinstance(data["message"], str):
+            self._json(400, {"error": "Expected a single text message"})
+            return
+        message = data["message"]
         if "folder" in data or message.lower().startswith("folder "):
             self._json(400, {"error": "Use the folder picker to select a destination."})
             return
         ids = [m.upper() for m in LCSC_RE.findall(message)]
-        if not ids:
+        if not ids or len(ids) > 20 or any(len(code) > 15 for code in ids):
             self._json(
                 400,
                 {"error": "Send LCSC ids such as C2040, or use the folder picker"},
@@ -339,14 +363,21 @@ class Handler(BaseHTTPRequestHandler):
         overwrite = "overwrite" in message.lower()
         try:
             with import_lock:
-                log = run_import(state["folder"], ids, overwrite)
-        except Exception as exc:
-            self._json(500, {"error": str(exc)})
+                folder = state["folder"]
+                if str(Path(folder).resolve(strict=True)) != folder:
+                    raise RuntimeError("Destination changed")
+                info = Path(folder).stat()
+                if (info.st_dev, info.st_ino) != state["identity"]:
+                    self._json(409, {"error": "Destination changed. Choose the folder again."})
+                    return
+                log = run_import(folder, ids, overwrite)
+        except Exception:
+            self._json(500, {"error": "Operation failed. Check the chosen folder and importer installation."})
             return
         self._json(
             200,
             {
-                "reply": f"Imported {', '.join(ids)} into {state['folder']}\n\n{log}",
+                "reply": f"Imported {', '.join(ids)} into {folder}\n\n{log}",
             },
         )
 

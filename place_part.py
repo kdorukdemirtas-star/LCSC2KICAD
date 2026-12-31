@@ -493,6 +493,10 @@ def library_files() -> list[Path]:
 def main() -> None:
     if not os.environ.get("EASYEDA_PROJECT"):
         raise SystemExit("Set EASYEDA_PROJECT to a directory containing PCB.kicad_sch and PCB.kicad_pcb.")
+    for extension in (".kicad_sch", ".kicad_pcb"):
+        target = PROJECT / (project_name(PROJECT) + extension)
+        if target.is_symlink() or not target.is_file() or target.stat().st_nlink != 1:
+            raise SystemExit("Choose regular, unlinked KiCad project files.")
     if kicad_running():
         raise SystemExit("Close KiCad before placement to protect unsaved changes.")
     if len(sys.argv) == 2 and sys.argv[1] == "--watch":
@@ -510,7 +514,7 @@ def main() -> None:
     if prior and linked((PROJECT / f"{project_name(PROJECT)}.kicad_pcb").read_text(), *prior):
         print(f"{lcsc} is already linked on both schematic and PCB.")
         return
-    log_path = PROJECT / ".easyeda-place.log"
+    log_path = Path.home() / "Library" / "Caches" / "EasyEDAChat" / "placement.log"
     try:
         LIB_BASE.parent.mkdir(parents=True, exist_ok=True)
         with library_snapshot():
@@ -532,7 +536,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     lock_dir = Path.home() / "Library" / "Caches" / "EasyEDAChat"
-    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.umask(0o077)
     with (lock_dir / "placement.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         main()
