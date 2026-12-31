@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+build/
+.DS_Store
+*.app/
+easyeda-backup-*/
+.easyeda-place.log
