@@ -14,4 +14,8 @@ The Python tests use disposable files and loopback HTTP. Run the build on macOS.
 
 Include a regression test for bug fixes. For importer upgrades, update the lockfile and manifest together using a verified upstream wheel. Keep project data, terminal session links, generated bundles, and local paths out of commits and screenshots.
 
-Report ordinary bugs through Issues. Follow [SECURITY.md](SECURITY.md) for sensitive reports. Contributions are accepted under the [MIT license](LICENSE).
+Report ordinary bugs through Issues. Follow [SECURITY.md](SECURITY.md) for sensitive reports.
+
+## Contribution licensing
+
+By submitting a contribution, you agree to make it available under both the [MIT License](LICENSE-MIT) and the [Apache License 2.0](LICENSE-APACHE), so recipients can choose either license.

@@ -1,6 +1,6 @@
 # EasyEDA Chat · Easyeda2Kicad
 
-[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE-MIT) [![Apache License 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE-APACHE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-333333)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 
@@ -72,4 +72,6 @@ Read the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CON
 
 ## License
 
-[MIT](LICENSE) © 2026 Doruk Demirtas. Third-party software and downloaded component assets retain their respective licenses.
+You may use EasyEDA Chat under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your choice (`MIT OR Apache-2.0`).
+
+© 2026 Doruk Demirtas. Third-party software and downloaded component assets retain their respective licenses.
