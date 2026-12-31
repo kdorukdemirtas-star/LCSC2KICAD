@@ -12,4 +12,4 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
       - run: ./build.sh
-      - run: plutil -lint "build/EasyEDA Chat.app/Contents/Info.plist"
+      - run: plutil -lint "build/LCSC2KICAD.app/Contents/Info.plist"

@@ -1,4 +1,4 @@
-# Contributing to EasyEDA Chat
+# Contributing to LCSC2KICAD
 
 Start with the [installation guide](README.md#install). Fork the repository, create a branch from main, and keep each pull request focused on one behavior.
 

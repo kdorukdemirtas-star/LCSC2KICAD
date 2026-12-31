@@ -70,7 +70,7 @@ final class Model: ObservableObject {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             guard let script = Bundle.main.url(forResource: "place_part", withExtension: "py") else {
-                return "The placement helper is missing. Rebuild EasyEDA Chat."
+                return "The placement helper is missing. Rebuild LCSC2KICAD."
             }
             process.arguments = ["-E", "-s", "-B", script.path, id]
             let keys = ["HOME", "TMPDIR", "LANG", "LC_ALL", "EASYEDA_PYTHON",
@@ -162,7 +162,7 @@ struct ContentView: View {
 }
 
 @main
-struct EasyEDAChatApp: App {
+struct LCSC2KICADApp: App {
     init() {
         #if IMPORT_TEST
         if let folder = ProcessInfo.processInfo.environment["EASYEDA_PROJECT"] {

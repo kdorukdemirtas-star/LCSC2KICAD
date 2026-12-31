@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>EasyEDA Chat</string>
+	<string>LCSC2KICAD</string>
 	<key>CFBundleExecutable</key>
-	<string>EasyEDAChat</string>
+	<string>LCSC2KICAD</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.easyeda.chat</string>
 	<key>CFBundleName</key>
-	<string>EasyEDA Chat</string>
+	<string>LCSC2KICAD</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

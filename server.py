@@ -56,7 +56,7 @@ INDEX = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>easyeda2kicad</title>
+<title>LCSC2KICAD</title>
 <style>
   :root {
     color-scheme: dark;
@@ -148,7 +148,7 @@ INDEX = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>easyeda2kicad</h1>
+  <h1>LCSC2KICAD</h1>
   <div class="folder" id="folder">No folder yet</div>
 </header>
 <div id="log"></div>
