@@ -5,3 +5,8 @@ build/
 *.app/
 easyeda-backup-*/
 .easyeda-place.log
+.venv/
+.env
+.env.*
+*.kicad_prl
+*.lck

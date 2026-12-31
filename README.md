@@ -1,25 +1,75 @@
-# Easyeda2Kicad (EasyEDA Chat)
+# EasyEDA Chat · Easyeda2Kicad
 
-Experimental macOS tool to import LCSC components into a KiCad library, with an experimental project placement workflow. Back up your project and verify symbol, footprint, pin mappings and 3D models in KiCad before using a design.
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-333333)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 
-## Requirements
+Turn an LCSC part number such as `C2040` into a KiCad symbol, footprint, and available 3D model. EasyEDA Chat uses [easyeda2kicad](https://github.com/uPesy/easyeda2kicad.py) to download and convert parts.
 
-macOS 14 or later for the Swift app; Python 3.10 or later; KiCad with its Python bindings; and the `easyeda2kicad` Python package. Install the locked importer into your chosen environment with `python3 -m pip install --only-binary=:all: --require-hashes -r requirements.lock`. Set `EASYEDA_PYTHON` to that interpreter for placement. Both entry points check the selected interpreter’s package version and files against the manifest for the locked 1.0.1 wheel. Set the interpreter path explicitly for a virtual environment.
+| If you want to… | Use | What changes |
+| --- | --- | --- |
+| Build a reusable library | [Local browser importer](#import-a-library) | Library files in a folder you choose |
+| Add a part to a design | [macOS app or CLI](#place-a-part) | The EasyEDA library, root schematic, and PCB |
 
-## Library importer
+**Project placement is experimental.** Start with a copy of your project. Check the symbol, pin mapping, footprint, model, and final position in KiCad before manufacturing.
 
-Run `python3 server.py` and open the private link printed in the terminal for that session. Choose a library output folder and enter one or more LCSC identifiers. Add `overwrite` to replace existing parts. Open the private link again after a reload or restart. Selecting a different folder invalidates earlier selections across browser tabs.
+## Install
 
-## Experimental placement
+Use macOS 14 or later, Python 3.10 or later with pip, and Git. Building the app also requires Swift from Xcode or Command Line Tools. Placement requires [KiCad](https://www.kicad.org/download/macos/) with its CLI and bundled Python bindings. Development testing used KiCad 10.0.6.
 
-Close KiCad first. Select a folder with one matching schematic and PCB pair. Placement targets the root sheet and checks local child sheets for duplicates. Set `EASYEDA_PROJECT` to that folder, then run `python3 place_part.py C2040`. The script saves a timestamped backup before placement and attempts to restore both project files on failure. It writes the EasyEDA library under `~/KiCad/EasyEDA`; override this with `EASYEDA_LIBRARY`. Set `EASYEDA_PYTHON`, `KICAD_PYTHON` and `KICAD_CLI` if your installations differ from the defaults. Configure the EasyEDA library in KiCad as needed.
+```sh
+git clone https://github.com/kdorukdemirtas-star/Easyeda2Kicad.git
+cd Easyeda2Kicad
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=:all: --require-hashes -r requirements.lock
+export EASYEDA_PYTHON="$PWD/.venv/bin/python"
+```
 
-The placement code edits schematic text and is not yet validated across KiCad versions, complex sheets, or all components. Board association needs independent verification. Do not rely on this workflow for production designs yet. Imports use a private staging folder. Project and library updates recover separately. On the next operation in the same folder, the app checks its recovery journal under `~/Library/Application Support/EasyEDAChat/transactions`. It restores interrupted updates if files still match the recorded states and stops if it detects a conflicting edit. Retain the journal and project backups until you have reviewed any conflict.
+Run the commands below from this directory in the same terminal. For a new terminal, repeat the activation and export lines. Both import paths verify the installed files against the pinned 1.0.1 wheel. Downloads require an internet connection.
 
-## Building the app
+## Import a library
 
-From this directory, run `./build.sh`. The resulting app is unsigned. It bundles the script but requires Python, easyeda2kicad and KiCad installed separately. Launch it from an environment that can resolve those dependencies; select the project folder in the app.
+```sh
+python server.py
+```
 
-## Contributing
+1. Open the private link printed in the terminal. Keep the link private and reopen it after a reload or restart.
+2. Click **Folder** and choose the destination. Choosing another folder invalidates earlier selections across tabs.
+3. Enter up to 20 codes, for example `C2040 C1525`, and click **Import**. Add the word `overwrite` only when replacing existing parts.
 
-Please describe your macOS, Python, KiCad and easyeda2kicad versions and provide a minimal example when reporting issues. Do not include private project files. Run `python3 -m unittest discover -s tests` before submitting changes. The source is licensed under [Apache 2.0](LICENSE).
+Look for `easyeda2kicad.kicad_sym`, `easyeda2kicad.pretty/`, and any models in `easyeda2kicad.3dshapes/`. Register the symbol and footprint libraries in KiCad. Press Ctrl+C in the terminal to stop the server.
+
+## Place a part
+
+Save your work and close KiCad. Choose a folder with exactly one matching pair, such as `Board.kicad_sch` and `Board.kicad_pcb`.
+
+```sh
+./build.sh
+"build/EasyEDA Chat.app/Contents/MacOS/EasyEDAChat"
+```
+
+Launching the local build from the terminal passes your Python setting to the app. Click **Choose project folder**, enter `C2040`, and press **Place**. Reopen KiCad to inspect the result. The app stages the footprint beside the board for you to position and route.
+
+For command-line placement, set the project directory first.
+
+```sh
+export EASYEDA_PROJECT="/absolute/path/to/your/project"
+python place_part.py C2040
+```
+
+The default library base is `~/KiCad/EasyEDA`. Register the libraries under the nickname `EasyEDA`. Set `EASYEDA_LIBRARY` to change the base path without an extension. Use `KICAD_CLI` and `KICAD_PYTHON` for nonstandard installations.
+
+### Limits and recovery
+
+- Placement targets the root sheet. A matching part on a child sheet or a crowded sheet can stop placement. Repeating a code checks the existing link and can restore a missing root-sheet footprint.
+- The app keeps timestamped project backups. Project and library updates recover separately. Reopening the same destination for an operation triggers recovery of interrupted writes. If files changed afterward, preserve the backups and the journal in `~/Library/Application Support/EasyEDAChat/transactions` while reviewing the conflict.
+- If importer verification fails, check `EASYEDA_PYTHON` and repeat the locked installation in a clean virtual environment.
+
+## Contributing and support
+
+Read the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). [Report a bug or request a feature](https://github.com/kdorukdemirtas-star/Easyeda2Kicad/issues/new/choose). Follow the [security policy](SECURITY.md) for private reports. See the [changelog](CHANGELOG.md) for changes.
+
+## License
+
+[MIT](LICENSE) © 2026 Doruk Demirtas. Third-party software and downloaded component assets retain their respective licenses.

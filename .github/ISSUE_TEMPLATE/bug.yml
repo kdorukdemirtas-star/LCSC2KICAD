@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a problem with import, placement, or building
+body:
+  - type: markdown
+    attributes:
+      value: Use private security reporting for vulnerabilities. Remove session links and private design data.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Versions and workflow
+      description: Include the commit, macOS, Python, KiCad, and whether you used the app, browser, or CLI.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce on a disposable project
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true
