@@ -1,4 +1,7 @@
 import http.client
+import json
+import tempfile
+from unittest.mock import patch
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -51,6 +54,32 @@ class ServerTests(unittest.TestCase):
                 'Origin': f'http://{server.HOST}:{server.PORT}', 'X-Import-Key': key})
             self.assertEqual(conn.getresponse().status, expected)
             conn.close()
+
+    def request(self, path, data, selection="", token=None, origin=None):
+        conn = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
+        try:
+            conn.request("POST", path, json.dumps(data), {
+                "Origin": origin or f"http://{server.HOST}:{server.PORT}",
+                "X-Import-Key": token or server.TOKEN, "X-Folder-Selection": selection})
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    def test_two_tabs_and_session_refresh(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, patch.object(
+                server, "pick_folder", side_effect=[first, second]), patch.object(
+                server, "run_import") as run:
+            _, old = self.request("/api/pick", {})
+            _, new = self.request("/api/pick", {})
+            data = {"message": "C2040"}
+            self.assertEqual(self.request("/api/chat", data, old["selection"])[0], 409)
+            self.assertEqual(self.request("/api/chat", data, new["selection"], token="old")[0], 403)
+            self.assertEqual(self.request("/api/chat", data, new["selection"],
+                                          origin="https://example.com")[0], 403)
+            run.assert_not_called()
+            self.assertEqual(self.request("/api/chat", data, new["selection"])[0], 200)
+            self.assertEqual(run.call_args.args, (new["folder"], ["C2040"], False))
 
 if __name__ == '__main__':
     unittest.main()

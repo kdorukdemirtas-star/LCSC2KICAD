@@ -32,6 +32,10 @@ final class Model: ObservableObject {
         draft = ""
         say(true, message)
         let ids = Self.lcscIDs(in: message)
+        guard ids.count <= 20, ids.allSatisfy({ $0.count <= 15 }) else {
+            say(false, "Enter up to 20 LCSC codes, each with at most 14 digits.")
+            return
+        }
         guard !ids.isEmpty else {
             say(false, "Send an LCSC code such as C20467913.")
             return
@@ -49,7 +53,7 @@ final class Model: ObservableObject {
     }
 
     private static func lcscIDs(in message: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: "C\\d+", options: .caseInsensitive) else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: "C[0-9]+", options: .caseInsensitive) else { return [] }
         let range = NSRange(message.startIndex..<message.endIndex, in: message)
         return regex.matches(in: message, range: range).compactMap { match in
             Range(match.range, in: message).map { String(message[$0]).uppercased() }
@@ -65,10 +69,14 @@ final class Model: ObservableObject {
         for id in ids {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            let script = Bundle.main.resourceURL?.appendingPathComponent("place_part.py")
-                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("place_part.py")
-            process.arguments = [script.path, id]
-            var environment = ProcessInfo.processInfo.environment
+            guard let script = Bundle.main.url(forResource: "place_part", withExtension: "py") else {
+                return "The placement helper is missing. Rebuild EasyEDA Chat."
+            }
+            process.arguments = ["-E", "-s", "-B", script.path, id]
+            let keys = ["HOME", "TMPDIR", "LANG", "LC_ALL", "EASYEDA_PYTHON",
+                        "EASYEDA_LIBRARY", "KICAD_CLI", "KICAD_PYTHON"]
+            var environment = ProcessInfo.processInfo.environment.filter { keys.contains($0.key) }
+            environment["PATH"] = "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
             environment["EASYEDA_PROJECT"] = project
             process.environment = environment
             let out = Pipe()
@@ -76,14 +84,13 @@ final class Model: ObservableObject {
             process.standardError = out
             do {
                 try process.run()
-                } catch {
+            } catch {
                 notes.append(error.localizedDescription)
                 continue
             }
             let log = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let elog = ""
             process.waitUntilExit()
-            let combined = (log + "\n" + elog).trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = log.trimmingCharacters(in: .whitespacesAndNewlines)
             if process.terminationStatus != 0 {
                 notes.append(combined.isEmpty ? "\(id) failed" : combined)
             } else {

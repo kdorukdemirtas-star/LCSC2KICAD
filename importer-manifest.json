@@ -1,0 +1,21 @@
+{
+  "version": "1.0.1",
+  "wheel": "b5a460650c5dd0af35a70658f433f63355fdbdf2c2b9e3bc411bc11ea98d06ed",
+  "files": {
+    "easyeda2kicad/__init__.py": "9ce4a3da21dcb768178a6bf4786aefa79ea2e9e57d93fb4e3f3ff79331114ad4",
+    "easyeda2kicad/__main__.py": "a3eb96a145b539f3b6e3af32878aa06819cfec70df133bdd01b4b23e9c4adb5c",
+    "easyeda2kicad/_version.py": "31b739cb7e2d976a9778764f19f9e44e4fce6625bb1bbafd56c4bf5cb23846af",
+    "easyeda2kicad/easyeda/__init__.py": "6e0d9365a99fc8f580421fab2f5f06c84fe27247339315a6fa2c6a49dec8423e",
+    "easyeda2kicad/easyeda/easyeda_api.py": "b3ec90a39ab6c5a6d4e866c859756e605b555dc9e1e790689b7bff638be52b3d",
+    "easyeda2kicad/easyeda/easyeda_importer.py": "6fd5b8c1204e837dc5ad3b40ed1af57103080144c7c970b7ef3bc0ee7f7dc6ed",
+    "easyeda2kicad/easyeda/easyeda_svg_renderer.py": "a8456c308351fc89c73fb98d55087f7d5eff46773f0b5a53c33084f01840e1a9",
+    "easyeda2kicad/easyeda/parameters_easyeda.py": "6628fa387a5248cb42502409269d7e09e69cb1873056d57f11724586e0558df0",
+    "easyeda2kicad/easyeda/svg_path_parser.py": "96705da27b0a6dc366ce4810b7318ba31078d512b15fa3d1eb4938d451c4fe65",
+    "easyeda2kicad/kicad/__init__.py": "77781d044d78479319729f78ddba5feb1c1ef1949065b8f7fe37c6020b738a89",
+    "easyeda2kicad/kicad/export_kicad_3d_model.py": "9547356089da1adcd2d2bded2b00be8855f65aed64cf741fd529e6e83276ba04",
+    "easyeda2kicad/kicad/export_kicad_footprint.py": "1273c10c12b61d117966a0828d9944be03a4908663a8678fd1b445506dfadc0a",
+    "easyeda2kicad/kicad/export_kicad_symbol.py": "02fe1cbda7aa56cb087ff48267996fa0b5db3847f7e5b971facae011369b9f52",
+    "easyeda2kicad/kicad/parameters_kicad_footprint.py": "6ab65caa00d4bec782b25909e3578fa44df53ffe82fe66906224bbec29b708db",
+    "easyeda2kicad/kicad/parameters_kicad_symbol.py": "738bf9cf2e20cc0412e648ac8657cab6c30713a9c4ce23dc1851893ecd0fc491"
+  }
+}

@@ -8,25 +8,26 @@ import secrets
 import re
 import subprocess
 import threading
-import sys
+import os
+from library_import import import_library
+from transactions import identity
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 HOST = "127.0.0.1"
 PORT = 8765
-ROOT = Path(__file__).resolve().parent
-LCSC_RE = re.compile(r"C\d+", re.IGNORECASE)
+LCSC_RE = re.compile(r"C[0-9]+", re.IGNORECASE)
 
 TOKEN = secrets.token_urlsafe(32)
-state = {"folder": "", "identity": None}
+state = {"folder": "", "identity": None, "selection": ""}
 import_lock = threading.Lock()
 
 
 def pick_folder() -> str:
     script = 'POSIX path of (choose folder with prompt "KiCad library folder")'
     result = subprocess.run(
-        ["osascript", "-e", script],
+        ["/usr/bin/osascript", "-e", script],
         capture_output=True,
         text=True,
         timeout=120,
@@ -39,34 +40,15 @@ def pick_folder() -> str:
     return result.stdout.strip().rstrip("/")
 
 
-def run_import(folder: str, ids: list[str], overwrite: bool) -> str:
-    out = Path(folder).expanduser()
+def run_import(folder, ids, overwrite, expected=None):
+    out = Path(folder)
     if out.is_symlink():
         raise RuntimeError("Choose a folder without symbolic links.")
-    out = out.resolve(strict=True)
-    if not out.is_dir():
-        raise RuntimeError(f"Folder does not exist: {out}")
-    lib = out / "easyeda2kicad"
-    if any(path.is_symlink() or (path.is_dir() and any(child.is_symlink() for child in path.rglob("*")))
-           for path in out.glob("easyeda2kicad*")):
-        raise RuntimeError("Choose a library without symbolic links.")
-    cmd = [
-        sys.executable,
-        "-m",
-        "easyeda2kicad",
-        "--full",
-        "--output",
-        str(lib),
-        "--lcsc_id",
-        *ids,
-    ]
-    if overwrite:
-        cmd.append("--overwrite")
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    log = (result.stdout or "") + (result.stderr or "")
-    if result.returncode != 0:
-        raise RuntimeError(log.strip() or f"easyeda2kicad exited {result.returncode}")
-    return log.strip() or f"Wrote library under {lib}"
+    import_library(out / "easyeda2kicad", ids, overwrite, expected=expected)
+
+
+def current_selection():
+    return {"folder": state["folder"], "selection": state["selection"]}
 
 
 INDEX = r"""<!DOCTYPE html>
@@ -177,9 +159,9 @@ INDEX = r"""<!DOCTYPE html>
 </form>
 <script>
 const log = document.getElementById("log");
-const token = location.hash.slice(1) || sessionStorage.getItem("importKey");
+const token = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-if (token) sessionStorage.setItem("importKey", token);
+let selection = "";
 const auth = {"X-Import-Key": token || ""};
 const folderEl = document.getElementById("folder");
 const text = document.getElementById("text");
@@ -196,28 +178,29 @@ function add(role, body) {
 
 add("bot", "Point a folder, then send one or more LCSC ids (C2040). Symbol, footprint, and 3D model land in that folder as easyeda2kicad.kicad_sym, .pretty, and .3dshapes. Add the word overwrite to replace parts already in the library.");
 
-async function refresh() {
-  const res = await fetch("/api/state", {headers: auth});
-  const data = await res.json();
-  folderEl.textContent = data.folder || "No folder yet";
-  folderEl.title = data.folder || "";
+if (!token) {
+  add("bot", "Open the current private link from the terminal to start a session.");
+  send.disabled = pick.disabled = true;
 }
-refresh();
 
 pick.onclick = async () => {
-  pick.disabled = true;
+  pick.disabled = send.disabled = true;
   add("me", "Choose folder");
   try {
     const res = await fetch("/api/pick", { method: "POST", headers: auth });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Picker failed");
-    if (!data.folder) add("bot", "Folder picker closed.");
-    else add("bot", "Library output: " + data.folder);
-    await refresh();
+    if (!data.folder) {
+      add("bot", "Folder picker closed.");
+      return;
+    }
+    selection = data.selection;
+    folderEl.textContent = folderEl.title = data.folder;
+    add("bot", "Library output: " + data.folder);
   } catch (err) {
     add("bot", String(err.message || err));
   } finally {
-    pick.disabled = false;
+    pick.disabled = send.disabled = false;
     text.focus();
   }
 };
@@ -225,24 +208,25 @@ pick.onclick = async () => {
 document.getElementById("form").onsubmit = async (event) => {
   event.preventDefault();
   const message = text.value.trim();
-  if (!message) return;
+  if (!message || send.disabled) return;
+  if (!selection) { add("bot", "Choose a folder first."); return; }
   text.value = "";
   add("me", message);
-  send.disabled = true;
+  send.disabled = pick.disabled = true;
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { ...auth, "Content-Type": "application/json" },
+      headers: { ...auth, "X-Folder-Selection": selection, "Content-Type": "application/json" },
       body: JSON.stringify({ message }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Import failed");
     add("bot", data.reply);
-    await refresh();
+
   } catch (err) {
     add("bot", String(err.message || err));
   } finally {
-    send.disabled = false;
+    send.disabled = pick.disabled = false;
     text.focus();
   }
 };
@@ -288,7 +272,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "Open the session link printed by server.py"})
             return
         if path == "/api/state":
-            self._json(200, {"folder": state["folder"]})
+            with import_lock:
+                snapshot = current_selection()
+            self._json(200, snapshot)
             return
         if path not in ("/", "/index.html"):
             self.send_error(404)
@@ -328,15 +314,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/pick":
             try:
                 chosen = pick_folder()
-            except Exception:
-                self._json(500, {"error": "Operation failed. Check the chosen folder and importer installation."})
-                return
-            if chosen:
+                if not chosen:
+                    self._json(200, {"folder": "", "selection": ""})
+                    return
+                destination = Path(chosen).resolve(strict=True)
+                if not destination.is_dir():
+                    raise ValueError("Invalid directory")
                 with import_lock:
-                    destination = Path(chosen).resolve(strict=True)
-                    info = destination.stat()
-                    state.update(folder=str(destination), identity=(info.st_dev, info.st_ino))
-            self._json(200, {"folder": state["folder"]})
+                    state.update(folder=str(destination), identity=identity(destination),
+                                 selection=secrets.token_urlsafe(24))
+                    snapshot = current_selection()
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                self._json(500, {"error": "Could not select the folder."})
+                return
+            self._json(200, snapshot)
             return
 
         if path != "/api/chat":
@@ -357,32 +348,27 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "Send LCSC ids such as C2040, or use the folder picker"},
             )
             return
-        if not state["folder"]:
-            self._json(400, {"error": "Pick a folder first."})
-            return
-        overwrite = "overwrite" in message.lower()
+        overwrite = bool(re.search(r"\boverwrite\b", message, re.IGNORECASE))
+        selection = self.headers.get("X-Folder-Selection", "")
         try:
             with import_lock:
+                if not selection or selection != state["selection"]:
+                    self._json(409, {"error": "Folder selection expired. Choose the folder again."})
+                    return
                 folder = state["folder"]
-                if str(Path(folder).resolve(strict=True)) != folder:
-                    raise RuntimeError("Destination changed")
-                info = Path(folder).stat()
-                if (info.st_dev, info.st_ino) != state["identity"]:
+                destination = Path(folder)
+                if str(destination.resolve(strict=True)) != folder or identity(destination) != state["identity"]:
                     self._json(409, {"error": "Destination changed. Choose the folder again."})
                     return
-                log = run_import(folder, ids, overwrite)
-        except Exception:
-            self._json(500, {"error": "Operation failed. Check the chosen folder and importer installation."})
+                run_import(folder, ids, overwrite, expected=state["identity"])
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
+            self._json(500, {"error": "Import failed. Check the destination, part IDs and locked importer."})
             return
-        self._json(
-            200,
-            {
-                "reply": f"Imported {', '.join(ids)} into {folder}\n\n{log}",
-            },
-        )
+        self._json(200, {"reply": f"Imported {', '.join(ids)} into {folder}"})
 
 
 def main() -> None:
+    os.umask(0o077)
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Open this private session link: http://{HOST}:{PORT}/#{TOKEN}", flush=True)
     server.serve_forever()

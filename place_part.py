@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from library_import import import_library
+from transactions import digest, identity, transaction
 import json
 from hierarchy import rectangles, sheets
 import fcntl
@@ -25,21 +26,11 @@ def project_name(folder):
     return pairs[0]
 
 
-def find_import_python() -> str:
-    configured = os.environ.get("EASYEDA_PYTHON")
-    candidates = [configured] if configured else [sys.executable, shutil.which("python3"), "/Library/Frameworks/Python.framework/Versions/Current/bin/python3"]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            check = subprocess.run([candidate, "-c", "import easyeda2kicad"], capture_output=True)
-            if check.returncode == 0:
-                return candidate
-    raise RuntimeError("easyeda2kicad was not found. Install it or set EASYEDA_PYTHON to a Python that has it installed.")
-
 KICAD_PY = os.environ.get("KICAD_PYTHON", "/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3")
 KICAD_CLI = os.environ.get("KICAD_CLI", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 LIB_BASE = Path(os.environ.get("EASYEDA_LIBRARY", str(Path.home() / "KiCad/EasyEDA"))).expanduser()
 PROJECT = Path(os.environ.get("EASYEDA_PROJECT", "")).expanduser()
-EXTRA_LIBS = []
+LOCK_DIR = Path.home() / "Library" / "Caches" / "EasyEDAChat"
 
 
 def run(cmd: list[str]) -> str:
@@ -58,36 +49,12 @@ def kicad_running() -> bool:
     return False
 
 
-@contextmanager
-def library_snapshot():
-    destinations = [LIB_BASE.with_suffix(ext) for ext in (".kicad_sym", ".pretty", ".3dshapes")]
-    for path in destinations:
-        if path.is_symlink() or (path.is_dir() and any(f.is_symlink() for f in path.rglob("*"))):
-            raise RuntimeError(f"Refusing linked library: {path}")
-    backup = Path(tempfile.mkdtemp(prefix="easyeda-backup-", dir=LIB_BASE.parent))
-    for path in destinations:
-        if path.is_dir():
-            shutil.copytree(path, backup / path.name)
-        elif path.is_file():
-            shutil.copy2(path, backup / path.name)
-    try:
-        yield
-    except BaseException:
-        for path in destinations:
-            if path.exists() or path.is_symlink():
-                path.rename(backup / ("failed-" + path.name))
-            saved = backup / path.name
-            if saved.exists():
-                saved.rename(path)
-        raise
-
-
-def upgrade_libs() -> None:
-    symbol = LIB_BASE.with_suffix(".kicad_sym")
-    pretty = LIB_BASE.with_suffix(".pretty")
+def upgrade_libs(base) -> None:
+    symbol = base.with_suffix(".kicad_sym")
+    pretty = base.with_suffix(".pretty")
     if symbol.is_symlink() or pretty.is_symlink() or not pretty.is_dir():
         raise RuntimeError("Expected a local symbol file and footprint directory")
-    with tempfile.TemporaryDirectory(dir=LIB_BASE.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=base.parent) as tmp:
         stage = Path(tmp)
         new_sym = stage / "EasyEDA.kicad_sym"
         new_fp = stage / "pretty"
@@ -101,19 +68,10 @@ def upgrade_libs() -> None:
         for name in expected:
             if not (new_fp / name).read_text().lstrip().startswith("(footprint"):
                 raise RuntimeError("Invalid upgraded footprint")
-        backup = Path(tempfile.mkdtemp(prefix="easyeda-backup-", dir=LIB_BASE.parent))
-        moved = []
-        try:
-            for original, replacement in [(pretty, new_fp), (symbol, new_sym)]:
-                original.rename(backup / original.name)
-                moved.append((original, replacement))
-                replacement.rename(original)
-        except BaseException:
-            for original, replacement in reversed(moved):
-                if original.exists():
-                    original.rename(replacement)
-                (backup / original.name).rename(original)
-            raise
+        # These files exist only in the private import workspace.
+        for name in expected:
+            (new_fp / name).replace(pretty / name)
+        new_sym.replace(symbol)
 
 
 def children(text: str, kind: str):
@@ -154,43 +112,7 @@ def prop(block: str, key: str) -> str:
     return match.group(1) if match else ""
 
 
-def merge_extra(lcsc: str) -> None:
-    """Copy a part that was imported into another folder into the KiCad EasyEDA library."""
-    dest_sym = LIB_BASE.with_suffix(".kicad_sym")
-    dest_pretty = LIB_BASE.with_suffix(".pretty")
-    dest_pretty.mkdir(parents=True, exist_ok=True)
-    existing = extract_symbols(dest_sym.read_text()) if dest_sym.exists() else {}
-    for extra in EXTRA_LIBS:
-        sym_path = extra.with_suffix(".kicad_sym")
-        if not sym_path.exists():
-            continue
-        for name, block in extract_symbols(sym_path.read_text()).items():
-            if prop(block, "LCSC Part").upper() != lcsc.upper() and lcsc.upper() not in name.upper():
-                continue
-            if name in existing:
-                return
-            footprint = prop(block, "Footprint")
-            item = footprint.split(":", 1)[-1]
-            src_mod = extra.with_suffix(".pretty") / f"{item}.kicad_mod"
-            if src_mod.exists():
-                shutil.copy(src_mod, dest_pretty / src_mod.name)
-            block = re.sub(
-                r'(\(property\s+"Footprint"\s+")[^"]+"',
-                rf'\1EasyEDA:{item}"',
-                block,
-                count=1,
-                flags=re.S,
-            )
-            text = dest_sym.read_text() if dest_sym.exists() else "(kicad_symbol_lib\n\t(version 20211014)\n)\n"
-            text = text.rstrip()
-            if text.endswith(")"):
-                text = text[: text.rfind(")")] + "\n" + block + "\n)\n"
-            dest_sym.write_text(text)
-            return
-
-
 def find_symbol(lcsc: str) -> tuple[str, str]:
-    merge_extra(lcsc)
     text = LIB_BASE.with_suffix(".kicad_sym").read_text()
     symbols = extract_symbols(text)
     for name, block in symbols.items():
@@ -343,45 +265,49 @@ def place_on_schematic(name: str, block: str, footprint: str, stage: Path) -> tu
 
 def place_on_board(footprint: str, reference: str, symbol_uuid: str, value: str, stage: Path) -> str:
     nick, item = footprint.split(":", 1)
-    code = f'''
+    if not item or item in (".", "..") or "/" in item or "\\" in item:
+        raise RuntimeError("Invalid footprint name")
+    code = '''
+import sys
 import pcbnew
-board = pcbnew.LoadBoard({str(stage / f"{project_name(PROJECT)}.kicad_pcb")!r})
+board_file, pretty_dir, nick, item, reference, symbol_uuid, value = sys.argv[1:]
+board = pcbnew.LoadBoard(board_file)
 existing = None
 for fp in board.GetFootprints():
-    if fp.GetReference() == {reference!r}:
+    if fp.GetReference() == reference:
         existing = fp
         break
 if existing is None:
-    fp = pcbnew.FootprintLoad({str(LIB_BASE.with_suffix(".pretty"))!r}, {item!r})
+    fp = pcbnew.FootprintLoad(pretty_dir, item)
     if fp is None:
-        raise SystemExit("footprint not in library: {item}")
-    fp.SetFPID(pcbnew.LIB_ID({nick!r}, {item!r}))
-    fp.SetReference({reference!r})
-    fp.SetPath(pcbnew.KIID_PATH("/" + {symbol_uuid!r}))
-    fp.SetValue({value!r})
+        raise SystemExit("Footprint missing from library")
+    fp.SetFPID(pcbnew.LIB_ID(nick, item))
+    fp.SetReference(reference)
+    fp.SetPath(pcbnew.KIID_PATH("/" + symbol_uuid))
+    fp.SetValue(value)
     bounds = board.ComputeBoundingBox()
     box = fp.GetBoundingBox()
     offset = pcbnew.VECTOR2I(bounds.GetRight() + pcbnew.FromMM(5) - box.GetLeft(), pcbnew.FromMM(50) - box.GetTop())
     fp.SetPosition(fp.GetPosition() + offset)
     board.Add(fp)
-    pcbnew.SaveBoard({str(stage / f"{project_name(PROJECT)}.kicad_pcb")!r}, board)
+    pcbnew.SaveBoard(board_file, board)
     print("placed")
 else:
-    raise SystemExit("PCB reference conflict: {reference}")
+    raise SystemExit("PCB reference conflict")
 '''
-    log = run([KICAD_PY, "-c", code])
+    log = run([KICAD_PY, "-I", "-c", code,
+               str(stage / f"{project_name(PROJECT)}.kicad_pcb"),
+               str(LIB_BASE.with_suffix(".pretty")), nick, item, reference, symbol_uuid, value])
     return "already on the PCB" if "already" in log else "placed on the PCB"
 
 
 def known_parts() -> dict[str, str]:
     found: dict[str, str] = {}
-    for base in [LIB_BASE, *EXTRA_LIBS]:
-        sym_path = base.with_suffix(".kicad_sym")
-        if not sym_path.exists():
-            continue
+    sym_path = LIB_BASE.with_suffix(".kicad_sym")
+    if sym_path.exists():
         for name, block in extract_symbols(sym_path.read_text()).items():
             lcsc = prop(block, "LCSC Part").upper()
-            if re.fullmatch(r"C\d+", lcsc):
+            if re.fullmatch(r"C[0-9]{1,14}", lcsc):
                 found[lcsc] = name
     return found
 
@@ -395,15 +321,21 @@ def on_schematic() -> set[str]:
 
 
 def place_one(lcsc: str) -> str:
+    destination_id = identity(PROJECT)
+    with transaction(PROJECT, destination_id):
+        pass
     original = (PROJECT / f"{project_name(PROJECT)}.kicad_sch").read_text()
     prior = existing_part(original, lcsc)
     name, block = find_symbol(lcsc)
     footprint = prior[2] if prior else prop(block, "Footprint")
+    if any(ch in field for field in (name, footprint, project_name(PROJECT))
+           for ch in ('"', "\\", "\n", "\r", "\x00")):
+        raise RuntimeError("Invalid symbol, footprint or project name")
     if ":" not in footprint:
         raise RuntimeError(f"{name} has no footprint")
     from datetime import datetime
     backup = PROJECT / ("easyeda-backup-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
-    backup.mkdir()
+    backup.mkdir(mode=0o700)
     paths = [PROJECT / f"{project_name(PROJECT)}.kicad_sch", PROJECT / f"{project_name(PROJECT)}.kicad_pcb"]
     for path in paths:
         shutil.copy2(path, backup / path.name)
@@ -431,23 +363,17 @@ def place_one(lcsc: str) -> str:
             raise RuntimeError("KiCad failed to verify the symbol and footprint link")
         if kicad_running() or dependencies != project_sheets() or any(path.read_bytes() != (backup / path.name).read_bytes() for path in paths):
             raise RuntimeError("Project changed during placement. Close KiCad and retry.")
-        committed = []
-        try:
-            for path in paths[1 if prior else 0:]:
-                os.replace(stage / path.name, path)
-                committed.append(path)
-        except BaseException:
-            for path in committed:
-                shutil.copy2(backup / path.name, path)
-            raise
+        with transaction(PROJECT, destination_id) as tx:
+            tx.commit({path.name: (digest((backup / path.name).read_bytes()),
+                                   (stage / path.name).read_bytes())
+                       for path in paths[1 if prior else 0:]})
     if prior:
         return f"Restored missing PCB footprint for {reference} ({lcsc}). Backup: {backup}"
     return f"{reference} {name} ({lcsc}) was added to the schematic and {board_note}. Backup: {backup}"
 
 
 def sync_missing() -> list[str]:
-    lock_path = Path("/tmp/easyeda-place.lock")
-    lock_path.touch()
+    lock_path = LOCK_DIR / "placement.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         missing = [lcsc for lcsc in known_parts() if lcsc not in on_schematic()]
@@ -483,11 +409,7 @@ def watch() -> None:
 
 
 def library_files() -> list[Path]:
-    files = []
-    for base in [LIB_BASE, *EXTRA_LIBS]:
-        files.append(base.with_suffix(".kicad_sym"))
-        files.append(base.with_suffix(".pretty"))
-    return files
+    return [LIB_BASE.with_suffix(".kicad_sym"), LIB_BASE.with_suffix(".pretty")]
 
 
 def main() -> None:
@@ -499,10 +421,13 @@ def main() -> None:
             raise SystemExit("Choose regular, unlinked KiCad project files.")
     if kicad_running():
         raise SystemExit("Close KiCad before placement to protect unsaved changes.")
+    # Finish pending recovery before deciding whether this is a duplicate.
+    with transaction(PROJECT):
+        pass
     if len(sys.argv) == 2 and sys.argv[1] == "--watch":
         watch()
         return
-    if len(sys.argv) != 2 or not re.fullmatch(r"C\d+", sys.argv[1], re.I):
+    if len(sys.argv) != 2 or not re.fullmatch(r"C[0-9]{1,14}", sys.argv[1], re.I):
         raise SystemExit("Usage: place_part.py C12345")
     lcsc = sys.argv[1].upper()
     hierarchy = project_sheets()
@@ -514,30 +439,20 @@ def main() -> None:
     if prior and linked((PROJECT / f"{project_name(PROJECT)}.kicad_pcb").read_text(), *prior):
         print(f"{lcsc} is already linked on both schematic and PCB.")
         return
-    log_path = Path.home() / "Library" / "Caches" / "EasyEDAChat" / "placement.log"
-    try:
-        LIB_BASE.parent.mkdir(parents=True, exist_ok=True)
-        with library_snapshot():
-            run([
-                find_import_python(), "-m", "easyeda2kicad", "--full", "--overwrite",
-                "--lcsc_id", lcsc, "--output", str(LIB_BASE),
-            ])
-            if LIB_BASE.with_suffix(".kicad_sym").exists():
-                upgrade_libs()
-        notes = place_one(lcsc)
-        if lcsc not in on_schematic():
-            raise SystemExit(f"Could not place {lcsc}")
-        print(notes)
-        log_path.write_text(notes + "\n")
-    except Exception as exc:
-        log_path.write_text(f"{type(exc).__name__}: {exc}\n")
-        raise
+    LIB_BASE.parent.mkdir(parents=True, exist_ok=True)
+    import_library(LIB_BASE, [lcsc], True, upgrade=upgrade_libs)
+    print(place_one(lcsc))
 
 
 if __name__ == "__main__":
-    lock_dir = Path.home() / "Library" / "Caches" / "EasyEDAChat"
-    lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.umask(0o077)
-    with (lock_dir / "placement.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        main()
+    LOCK_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        if sys.argv[1:] == ["--watch"]:
+            main()  # sync_missing locks only while placing parts.
+        else:
+            with (LOCK_DIR / "placement.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                main()
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(str(error)) from None

@@ -12,6 +12,8 @@ def sheets(root, children, prop):
             return
         if not path.is_relative_to(root.parent.resolve()):
             raise RuntimeError(f"External sheet needs a project-local copy: {path.name}")
+        if path.suffix != ".kicad_sch" or not path.is_file() or path.stat().st_nlink != 1:
+            raise RuntimeError(f"Expected a regular KiCad schematic: {path.name}")
         text = path.read_text()
         files[path] = text
         for sheet in children(text, "sheet"):
