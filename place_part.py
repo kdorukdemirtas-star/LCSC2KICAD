@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 from hierarchy import rectangles, sheets
 import fcntl
@@ -57,15 +58,62 @@ def kicad_running() -> bool:
     return False
 
 
+@contextmanager
+def library_snapshot():
+    destinations = [LIB_BASE.with_suffix(ext) for ext in (".kicad_sym", ".pretty", ".3dshapes")]
+    for path in destinations:
+        if path.is_symlink() or (path.is_dir() and any(f.is_symlink() for f in path.rglob("*"))):
+            raise RuntimeError(f"Refusing linked library: {path}")
+    backup = Path(tempfile.mkdtemp(prefix="easyeda-backup-", dir=LIB_BASE.parent))
+    for path in destinations:
+        if path.is_dir():
+            shutil.copytree(path, backup / path.name)
+        elif path.is_file():
+            shutil.copy2(path, backup / path.name)
+    try:
+        yield
+    except BaseException:
+        for path in destinations:
+            if path.exists() or path.is_symlink():
+                path.rename(backup / ("failed-" + path.name))
+            saved = backup / path.name
+            if saved.exists():
+                saved.rename(path)
+        raise
+
+
 def upgrade_libs() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        run([KICAD_CLI, "sym", "upgrade", "--force", "-o", str(tmp_path / "EasyEDA.kicad_sym"), str(LIB_BASE.with_suffix(".kicad_sym"))])
-        shutil.move(tmp_path / "EasyEDA.kicad_sym", LIB_BASE.with_suffix(".kicad_sym"))
-        run([KICAD_CLI, "fp", "upgrade", "--force", "-o", str(tmp_path / "pretty"), str(LIB_BASE.with_suffix(".pretty"))])
-        pretty = LIB_BASE.with_suffix(".pretty")
-        shutil.rmtree(pretty)
-        shutil.move(tmp_path / "pretty", pretty)
+    symbol = LIB_BASE.with_suffix(".kicad_sym")
+    pretty = LIB_BASE.with_suffix(".pretty")
+    if symbol.is_symlink() or pretty.is_symlink() or not pretty.is_dir():
+        raise RuntimeError("Expected a local symbol file and footprint directory")
+    with tempfile.TemporaryDirectory(dir=LIB_BASE.parent) as tmp:
+        stage = Path(tmp)
+        new_sym = stage / "EasyEDA.kicad_sym"
+        new_fp = stage / "pretty"
+        run([KICAD_CLI, "sym", "upgrade", "--force", "-o", str(new_sym), str(symbol)])
+        run([KICAD_CLI, "fp", "upgrade", "--force", "-o", str(new_fp), str(pretty)])
+        expected = {f.name for f in pretty.glob("*.kicad_mod")}
+        if not expected or not expected.issubset(f.name for f in new_fp.glob("*.kicad_mod")):
+            raise RuntimeError("Incomplete footprint upgrade")
+        if not extract_symbols(symbol.read_text()).keys() <= extract_symbols(new_sym.read_text()).keys():
+            raise RuntimeError("Incomplete symbol upgrade")
+        for name in expected:
+            if not (new_fp / name).read_text().lstrip().startswith("(footprint"):
+                raise RuntimeError("Invalid upgraded footprint")
+        backup = Path(tempfile.mkdtemp(prefix="easyeda-backup-", dir=LIB_BASE.parent))
+        moved = []
+        try:
+            for original, replacement in [(pretty, new_fp), (symbol, new_sym)]:
+                original.rename(backup / original.name)
+                moved.append((original, replacement))
+                replacement.rename(original)
+        except BaseException:
+            for original, replacement in reversed(moved):
+                if original.exists():
+                    original.rename(replacement)
+                (backup / original.name).rename(original)
+            raise
 
 
 def children(text: str, kind: str):
@@ -465,12 +513,13 @@ def main() -> None:
     log_path = PROJECT / ".easyeda-place.log"
     try:
         LIB_BASE.parent.mkdir(parents=True, exist_ok=True)
-        run([
-            find_import_python(), "-m", "easyeda2kicad", "--full", "--overwrite",
-            "--lcsc_id", lcsc, "--output", str(LIB_BASE),
-        ])
-        if LIB_BASE.with_suffix(".kicad_sym").exists():
-            upgrade_libs()
+        with library_snapshot():
+            run([
+                find_import_python(), "-m", "easyeda2kicad", "--full", "--overwrite",
+                "--lcsc_id", lcsc, "--output", str(LIB_BASE),
+            ])
+            if LIB_BASE.with_suffix(".kicad_sym").exists():
+                upgrade_libs()
         notes = place_one(lcsc)
         if lcsc not in on_schematic():
             raise SystemExit(f"Could not place {lcsc}")

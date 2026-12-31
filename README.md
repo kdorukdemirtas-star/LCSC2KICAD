@@ -4,11 +4,11 @@ Experimental macOS tool to import LCSC components into a KiCad library, with an 
 
 ## Requirements
 
-macOS 14 or later for the Swift app; Python 3.10 or later; KiCad with its Python bindings; and the `easyeda2kicad` Python package. Install easyeda2kicad into your chosen Python environment using its upstream installation instructions. Compatibility with particular KiCad and easyeda2kicad versions has not yet been established.
+macOS 14 or later for the Swift app; Python 3.10 or later; KiCad with its Python bindings; and the `easyeda2kicad` Python package. Install the locked importer into your chosen environment with `python3 -m pip install --only-binary=:all: --require-hashes -r requirements.lock`. Set `EASYEDA_PYTHON` to that interpreter for placement. Compatibility with particular KiCad and easyeda2kicad versions has not yet been established.
 
 ## Library importer
 
-Run `python3 server.py` and open http://127.0.0.1:8765. Choose a library output folder and enter one or more LCSC identifiers. Add `overwrite` to replace existing parts. Only use this server on a trusted local computer.
+Run `python3 server.py` and open the private link printed in the terminal for that session. Choose a library output folder and enter one or more LCSC identifiers. Add `overwrite` to replace existing parts. Only use this server on a trusted local computer.
 
 ## Experimental placement
 

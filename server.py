@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import re
 import subprocess
 import threading
@@ -17,6 +18,7 @@ PORT = 8765
 ROOT = Path(__file__).resolve().parent
 LCSC_RE = re.compile(r"C\d+", re.IGNORECASE)
 
+TOKEN = secrets.token_urlsafe(32)
 state = {"folder": ""}
 import_lock = threading.Lock()
 
@@ -42,6 +44,9 @@ def run_import(folder: str, ids: list[str], overwrite: bool) -> str:
     if not out.is_dir():
         raise RuntimeError(f"Folder does not exist: {out}")
     lib = out / "easyeda2kicad"
+    if any(path.is_symlink() or (path.is_dir() and any(child.is_symlink() for child in path.rglob("*")))
+           for path in out.glob("easyeda2kicad*")):
+        raise RuntimeError("Choose a library without symbolic links.")
     cmd = [
         sys.executable,
         "-m",
@@ -169,6 +174,10 @@ INDEX = r"""<!DOCTYPE html>
 </form>
 <script>
 const log = document.getElementById("log");
+const token = location.hash.slice(1) || sessionStorage.getItem("importKey");
+history.replaceState(null, "", location.pathname);
+if (token) sessionStorage.setItem("importKey", token);
+const auth = {"X-Import-Key": token || ""};
 const folderEl = document.getElementById("folder");
 const text = document.getElementById("text");
 const send = document.getElementById("send");
@@ -185,7 +194,7 @@ function add(role, body) {
 add("bot", "Point a folder, then send one or more LCSC ids (C2040). Symbol, footprint, and 3D model land in that folder as easyeda2kicad.kicad_sym, .pretty, and .3dshapes. Add the word overwrite to replace parts already in the library.");
 
 async function refresh() {
-  const res = await fetch("/api/state");
+  const res = await fetch("/api/state", {headers: auth});
   const data = await res.json();
   folderEl.textContent = data.folder || "No folder yet";
   folderEl.title = data.folder || "";
@@ -196,7 +205,7 @@ pick.onclick = async () => {
   pick.disabled = true;
   add("me", "Choose folder");
   try {
-    const res = await fetch("/api/pick", { method: "POST" });
+    const res = await fetch("/api/pick", { method: "POST", headers: auth });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Picker failed");
     if (!data.folder) add("bot", "Folder picker closed.");
@@ -220,7 +229,7 @@ document.getElementById("form").onsubmit = async (event) => {
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...auth, "Content-Type": "application/json" },
       body: JSON.stringify({ message }),
     });
     const data = await res.json();
@@ -252,8 +261,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def authorized(self):
+        key = self.headers.get("X-Import-Key", "")
+        return secrets.compare_digest(key.encode(), TOKEN.encode())
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
+        if path == "/api/state" and not self.authorized():
+            self._json(403, {"error": "Open the session link printed by server.py"})
+            return
         if path == "/api/state":
             self._json(200, {"folder": state["folder"]})
             return
@@ -270,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         origin = self.headers.get("Origin")
-        if origin != f"http://{HOST}:{PORT}":
+        if origin != f"http://{HOST}:{PORT}" or not self.authorized():
             self._json(403, {"error": "Invalid request origin"})
             return
         try:
@@ -283,6 +299,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw.decode() or "{}")
+            if not isinstance(data, dict):
+                self._json(400, {"error": "Expected a JSON object"})
+                return
         except json.JSONDecodeError:
             self._json(400, {"error": "Bad JSON"})
             return
@@ -294,7 +313,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"error": str(exc)})
                 return
             if chosen:
-                state["folder"] = chosen
+                with import_lock:
+                    state["folder"] = str(Path(chosen).resolve(strict=True))
             self._json(200, {"folder": state["folder"]})
             return
 
@@ -303,22 +323,14 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         message = str(data.get("message", ""))
-        folder = str(data.get("folder") or state["folder"]).strip()
-        if message.lower().startswith("folder "):
-            folder = message.split(None, 1)[1].strip().strip('"')
-            path_obj = Path(folder).expanduser()
-            if not path_obj.is_dir():
-                self._json(400, {"error": f"Not a folder: {path_obj}"})
-                return
-            state["folder"] = str(path_obj)
-            self._json(200, {"reply": f"Library output: {path_obj}"})
+        if "folder" in data or message.lower().startswith("folder "):
+            self._json(400, {"error": "Use the folder picker to select a destination."})
             return
-
         ids = [m.upper() for m in LCSC_RE.findall(message)]
         if not ids:
             self._json(
                 400,
-                {"error": "Send LCSC ids such as C2040, or set a folder with: folder /path/to/lib"},
+                {"error": "Send LCSC ids such as C2040, or use the folder picker"},
             )
             return
         if not state["folder"]:
@@ -341,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"http://{HOST}:{PORT}")
+    print(f"Open this private session link: http://{HOST}:{PORT}/#{TOKEN}", flush=True)
     server.serve_forever()
 
 

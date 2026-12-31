@@ -23,5 +23,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(conn.getresponse().status, 403)
         conn.close()
 
+    def test_session_and_folder_boundary(self):
+        for key, expected in [('', 403), (server.TOKEN, 400)]:
+            conn = http.client.HTTPConnection(*self.httpd.server_address)
+            conn.request('POST', '/api/chat', '{"folder":"/"}', {
+                'Origin': f'http://{server.HOST}:{server.PORT}', 'X-Import-Key': key})
+            self.assertEqual(conn.getresponse().status, expected)
+            conn.close()
+
 if __name__ == '__main__':
     unittest.main()
